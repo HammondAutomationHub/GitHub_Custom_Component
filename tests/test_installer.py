@@ -9,9 +9,15 @@ import zipfile
 
 import pytest
 
-from custom_components.github_custom_component.errors import ArchiveError, ManifestMismatch, ManifestNotFound
+from custom_components.github_custom_component.errors import (
+    AlreadyInstalled,
+    ArchiveError,
+    ManifestMismatch,
+    ManifestNotFound,
+)
 from custom_components.github_custom_component.installer import (
     install_archive,
+    install_new_archive,
     list_integrations,
     locate_component,
     safe_extract,
@@ -124,6 +130,48 @@ def test_folder_list_skips_itself_and_folders_without_a_manifest(tmp_path: Path)
     found = list_integrations(tmp_path)
     assert [item[0] for item in found] == ["demo"]
     assert "1.0.0" in found[0][1]
+
+
+def test_install_new_creates_a_missing_folder(tmp_path: Path) -> None:
+    archive = tmp_path / "repo.zip"
+    _zip(
+        archive,
+        {
+            "owner-demo-abc/custom_components/demo/manifest.json": _manifest("demo", "3.0.0"),
+            "owner-demo-abc/custom_components/demo/__init__.py": "NEW = True\n",
+        },
+    )
+    config = tmp_path / "config"
+    version = install_new_archive(archive, config, "demo")
+    installed = config / "custom_components" / "demo"
+    assert version == "3.0.0"
+    assert (installed / "__init__.py").read_text(encoding="utf-8") == "NEW = True\n"
+
+
+def test_install_new_refuses_to_overwrite_an_existing_folder(tmp_path: Path) -> None:
+    archive = tmp_path / "repo.zip"
+    _zip(archive, {"manifest.json": _manifest("demo", "3.0.0"), "__init__.py": "NEW = True\n"})
+    config = tmp_path / "config"
+    existing = config / "custom_components" / "demo"
+    existing.mkdir(parents=True)
+    (existing / "manifest.json").write_text(_manifest("demo", "1.0.0"), encoding="utf-8")
+    (existing / "keep.py").write_text("keep = True\n", encoding="utf-8")
+
+    with pytest.raises(AlreadyInstalled):
+        install_new_archive(archive, config, "demo")
+
+    assert (existing / "keep.py").read_text(encoding="utf-8") == "keep = True\n"
+    assert not (existing.parent / "demo.github-custom-component-new").exists()
+
+
+def test_install_new_removes_a_partial_folder(tmp_path: Path) -> None:
+    archive = tmp_path / "bad.zip"
+    _zip(archive, {"README.md": "nothing here"})
+    config = tmp_path / "config"
+    with pytest.raises(ManifestNotFound):
+        install_new_archive(archive, config, "demo")
+    assert not (config / "custom_components" / "demo").exists()
+    assert not (config / "custom_components" / "demo.github-custom-component-new").exists()
 
 
 def test_missing_component_is_reported(tmp_path: Path) -> None:

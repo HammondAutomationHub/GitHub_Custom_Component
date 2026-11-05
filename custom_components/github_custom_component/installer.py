@@ -11,7 +11,7 @@ import tempfile
 import zipfile
 
 from .const import DOMAIN, MAX_FILE_BYTES
-from .errors import ArchiveError, ManifestMismatch, ManifestNotFound
+from .errors import AlreadyInstalled, ArchiveError, ManifestMismatch, ManifestNotFound
 from .repo import folder_name_error
 
 
@@ -36,20 +36,52 @@ def integration_dir(config_dir: Path, folder: str) -> Path:
     return dest
 
 
-def install_archive(zip_path: Path, config_dir: Path, folder: str) -> str:
+def install_archive(
+    zip_path: Path, config_dir: Path, folder: str, *, require_absent: bool = False
+) -> str:
     """Replace ``custom_components/<folder>`` with the copy from a zipball.
 
     The previous folder is kept until the new copy is in place. On failure the
     previous folder is restored. Returns the installed manifest version.
+    ``require_absent`` refuses to replace a folder that is already there.
     """
 
     dest = integration_dir(config_dir, folder)
+    if require_absent and dest.exists():
+        raise AlreadyInstalled(
+            f"{folder} is already installed. Choose that folder to update it."
+        )
     with tempfile.TemporaryDirectory(prefix="github-custom-component-extract-") as tmp:
         root = Path(tmp)
         safe_extract(zip_path, root)
         located = locate_component(root, folder)
-        replace_tree(located.path, dest)
+        replace_tree(located.path, dest, require_absent=require_absent)
         return located.version
+
+
+def install_new_archive(zip_path: Path, config_dir: Path, folder: str) -> str:
+    """Create ``custom_components/<folder>`` from a zipball.
+
+    An existing folder is left untouched. A failed deploy removes the new
+    folder and any staging directory left behind.
+    """
+
+    dest = integration_dir(config_dir, folder)
+    if dest.exists():
+        raise AlreadyInstalled(
+            f"{folder} is already installed. Choose that folder to update it."
+        )
+    staging = dest.with_name(dest.name + ".github-custom-component-new")
+    try:
+        return install_archive(zip_path, config_dir, folder, require_absent=True)
+    except AlreadyInstalled:
+        raise
+    except Exception:
+        if staging.exists():
+            shutil.rmtree(staging, ignore_errors=True)
+        if dest.exists():
+            shutil.rmtree(dest, ignore_errors=True)
+        raise
 
 
 def read_local_version(config_dir: Path, folder: str) -> str:
@@ -155,9 +187,13 @@ def locate_component(root: Path, folder: str) -> LocatedComponent:
     )
 
 
-def replace_tree(source: Path, dest: Path) -> None:
+def replace_tree(source: Path, dest: Path, *, require_absent: bool = False) -> None:
     """Replace ``dest`` with ``source``, restoring ``dest`` if the swap fails."""
 
+    if require_absent and dest.exists():
+        raise AlreadyInstalled(
+            f"{dest.name} is already installed. Choose that folder to update it."
+        )
     dest.parent.mkdir(parents=True, exist_ok=True)
     staging = dest.with_name(dest.name + ".github-custom-component-new")
     backup = dest.with_name(dest.name + ".github-custom-component-backup")

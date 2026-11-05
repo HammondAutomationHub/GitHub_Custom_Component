@@ -26,17 +26,21 @@ from .const import (
     CONF_BRANCH,
     CONF_CHECK_INTERVAL,
     CONF_FOLDER,
+    CONF_INSTALLED_SHA,
+    CONF_PENDING_RESTART,
     CONF_REPO,
     CONF_TOKEN,
     CONF_UPDATE_MODE,
     DEFAULT_BRANCH,
+    DEPLOY_NEW,
     DOMAIN,
     INTERVAL_DAILY,
     UPDATE_MODE_MANUAL,
     UPDATE_MODES,
 )
-from .errors import GitHubCustomComponentError, InvalidSchedule
-from .installer import list_integrations
+from .deploy import DeployComponent, deploy_archive, find_deploy_targets
+from .errors import AlreadyInstalled, GitHubCustomComponentError, InvalidSchedule
+from .installer import integration_dir, list_integrations
 from .repo import schedule_error
 from .validate import validate_repository
 
@@ -51,14 +55,19 @@ class GitHubCustomComponentConfigFlow(ConfigFlow, domain=DOMAIN):
         self._repo: str | None = None
         self._branch: str | None = None
         self._token: str = ""
+        self._sha: str = ""
+        self._candidates: tuple[DeployComponent, ...] = ()
+        self._selected: DeployComponent | None = None
         self._reauth_entry: ConfigEntry | None = None
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Choose an integration folder that is already installed."""
+        """Choose an installed integration, or deploy a new one from GitHub."""
 
         if user_input is not None:
+            if user_input[CONF_FOLDER] == DEPLOY_NEW:
+                return await self.async_step_deploy_repo()
             self._folder = user_input[CONF_FOLDER]
             await self.async_set_unique_id(self._folder)
             self._abort_if_unique_id_configured()
@@ -67,25 +76,206 @@ class GitHubCustomComponentConfigFlow(ConfigFlow, domain=DOMAIN):
         folders = await self.hass.async_add_executor_job(
             list_integrations, Path(self.hass.config.config_dir)
         )
-        if not folders:
-            return self.async_abort(reason="no_integrations")
-
+        options = [SelectOptionDict(value=DEPLOY_NEW, label="Deploy new")]
+        options.extend(
+            SelectOptionDict(value=folder, label=label) for folder, label in folders
+        )
         return self.async_show_form(
             step_id="user",
             data_schema=vol.Schema(
                 {
                     vol.Required(CONF_FOLDER): SelectSelector(
                         SelectSelectorConfig(
-                            options=[
-                                SelectOptionDict(value=folder, label=label)
-                                for folder, label in folders
-                            ],
+                            options=options,
                             mode=SelectSelectorMode.DROPDOWN,
                         )
                     )
                 }
             ),
         )
+
+    async def async_step_deploy_repo(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Collect a repository and find the integration it can deploy."""
+
+        errors: dict[str, str] = {}
+        defaults = user_input or {}
+        if user_input is not None:
+            try:
+                scan = await find_deploy_targets(
+                    async_get_clientsession(self.hass),
+                    user_input.get(CONF_TOKEN, ""),
+                    user_input[CONF_REPO],
+                    user_input.get(CONF_BRANCH) or DEFAULT_BRANCH,
+                )
+            except GitHubCustomComponentError as err:
+                errors["base"] = err.code
+            else:
+                self._repo = scan.slug
+                self._branch = scan.branch
+                self._sha = scan.sha
+                self._token = user_input.get(CONF_TOKEN, "") or ""
+                self._candidates = scan.components
+                if len(scan.components) == 1:
+                    try:
+                        return await self._select_deploy_target(scan.components[0])
+                    except AlreadyInstalled:
+                        errors["base"] = "already_installed"
+                else:
+                    return await self.async_step_deploy_choose()
+
+        return self.async_show_form(
+            step_id="deploy_repo",
+            data_schema=self._repo_schema(defaults),
+            errors=errors,
+            description_placeholders={"folder": "a new integration"},
+        )
+
+    async def async_step_deploy_choose(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Ask which integration to deploy when a repository contains several."""
+
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            selected = next(
+                (
+                    item
+                    for item in self._candidates
+                    if item.domain == user_input[CONF_FOLDER]
+                ),
+                None,
+            )
+            if selected is None:
+                errors["base"] = "component_invalid"
+            else:
+                try:
+                    return await self._select_deploy_target(selected)
+                except AlreadyInstalled:
+                    errors["base"] = "already_installed"
+
+        return self.async_show_form(
+            step_id="deploy_choose",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(CONF_FOLDER): SelectSelector(
+                        SelectSelectorConfig(
+                            options=[
+                                SelectOptionDict(
+                                    value=item.domain,
+                                    label=f"{item.name} ({item.domain} {item.version})",
+                                )
+                                for item in self._candidates
+                            ],
+                            mode=SelectSelectorMode.DROPDOWN,
+                        )
+                    )
+                }
+            ),
+            errors=errors,
+            description_placeholders={"repo": self._repo or ""},
+        )
+
+    async def async_step_deploy_schedule(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Choose the update schedule, then install the confirmed commit."""
+
+        errors: dict[str, str] = {}
+        if user_input is not None and self._selected is not None and self._folder and self._sha:
+            try:
+                schedule_error(user_input[CONF_UPDATE_MODE], user_input[CONF_CHECK_INTERVAL])
+                if integration_dir(
+                    Path(self.hass.config.config_dir), self._folder
+                ).exists():
+                    raise AlreadyInstalled(
+                        f"{self._folder} is already installed. Choose that folder to update it."
+                    )
+                await deploy_archive(
+                    self.hass,
+                    async_get_clientsession(self.hass),
+                    self._token,
+                    self._repo or "",
+                    self._sha,
+                    self._folder,
+                )
+            except InvalidSchedule:
+                errors["base"] = "automatic_needs_interval"
+            except GitHubCustomComponentError as err:
+                errors["base"] = err.code
+            else:
+                pending = "config_flow" if self._selected.config_flow else "yaml"
+                return self.async_create_entry(
+                    title=self._selected.name,
+                    data={
+                        CONF_FOLDER: self._folder,
+                        CONF_REPO: self._repo,
+                        CONF_BRANCH: self._branch,
+                        CONF_TOKEN: self._token,
+                        CONF_UPDATE_MODE: user_input[CONF_UPDATE_MODE],
+                        CONF_CHECK_INTERVAL: user_input[CONF_CHECK_INTERVAL],
+                        CONF_INSTALLED_SHA: self._sha,
+                        CONF_PENDING_RESTART: pending,
+                    },
+                )
+
+        return self.async_show_form(
+            step_id="deploy_schedule",
+            data_schema=self._schedule_schema(user_input),
+            errors=errors,
+            description_placeholders=self._deploy_placeholders(),
+        )
+
+    async def _select_deploy_target(self, component: DeployComponent) -> ConfigFlowResult:
+        """Remember one discovered integration and continue when its folder is free."""
+
+        self._selected = component
+        self._folder = component.domain
+        await self.async_set_unique_id(component.domain)
+        self._abort_if_unique_id_configured()
+        if integration_dir(Path(self.hass.config.config_dir), component.domain).exists():
+            raise AlreadyInstalled(
+                f"{component.domain} is already installed. Choose that folder to update it."
+            )
+        return await self.async_step_deploy_schedule()
+
+    def _deploy_placeholders(self) -> dict[str, str]:
+        """Text for the deploy confirmation."""
+
+        selected = self._selected
+        if selected is None:
+            return {
+                "name": "",
+                "domain": self._folder or "",
+                "version": "",
+                "repo": self._repo or "",
+                "sha": "",
+                "next_step": "",
+                "dependencies": "",
+            }
+        if selected.config_flow:
+            next_step = (
+                "After the restart, add it from Settings, Devices and services."
+            )
+        else:
+            next_step = "After the restart, configure it in YAML."
+        dependencies = ""
+        if selected.dependencies:
+            dependencies = (
+                " It depends on "
+                + ", ".join(selected.dependencies)
+                + ", which must already be installed."
+            )
+        return {
+            "name": selected.name,
+            "domain": selected.domain,
+            "version": selected.version,
+            "repo": self._repo or "",
+            "sha": self._sha[:7],
+            "next_step": next_step,
+            "dependencies": dependencies,
+        }
 
     async def async_step_repo(
         self, user_input: dict[str, Any] | None = None

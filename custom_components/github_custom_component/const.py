@@ -12,6 +12,10 @@ CONF_BRANCH = "branch"
 CONF_TOKEN = "token"
 CONF_UPDATE_MODE = "update_mode"
 CONF_CHECK_INTERVAL = "check_interval"
+CONF_INSTALLED_SHA = "installed_sha"
+CONF_PENDING_RESTART = "pending_restart"
+
+DEPLOY_NEW = "__deploy_new__"
 
 UPDATE_MODE_MANUAL = "manual"
 UPDATE_MODE_AUTOMATIC = "automatic"

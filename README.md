@@ -59,7 +59,7 @@ Home Assistant stores the token in `.storage/core.config_entries`, the same plac
 
 The setup dialog has three steps.
 
-1. **Folder.** The list is every `custom_components` directory that has a `manifest.json`, except GitHub - Custom_Component itself. Install that integration from HACS or copy it in manually before adding it here.
+1. **Folder.** Choose an integration that is already installed, or **Deploy new**. The installed list is every `custom_components` directory that has a `manifest.json`, except GitHub - Custom_Component itself.
 2. **Repository.** Enter the GitHub URL or `owner/repo`, the branch (default `main`), and the token when the repository is private. GitHub - Custom_Component checks that the branch exists and that the repository contains this integration. Either layout works:
    - `custom_components/<folder>/manifest.json`, the usual HACS layout
    - `manifest.json` at the repository root, with `domain` equal to the folder name
@@ -68,7 +68,9 @@ The setup dialog has three steps.
    - **Automatic** downloads the update when a later check finds a new commit.
    - Automatic mode needs an interval. "Only when I check" cannot be combined with automatic installs.
 
-The first check never installs. When the local `manifest.json` version already matches the remote manifest, that commit is recorded as installed. When the versions differ, the Update entity shows an update and waits, including in automatic mode. A later scheduled check can install it.
+The first check of an existing folder never installs. When the local `manifest.json` version already matches the remote manifest, that commit is recorded as installed. When the versions differ, the Update entity shows an update and waits, including in automatic mode. A later scheduled check can install it.
+
+**Deploy new** installs an integration that is not already in `custom_components`. Enter the repository, branch, and token. The folder name is the manifest `domain`. If the repository contains more than one integration, choose one. The confirm step shows the name, version, and commit, then downloads that commit. Home Assistant must be restarted. If the manifest has `config_flow`, add the integration from Settings after the restart. Otherwise configure it in YAML. A folder that already exists is left alone; choose that folder from the list to update it. A failed deploy removes the partial folder.
 
 Change the branch, token, or schedule later from the integration's **Configure** button. Leave the token blank there to keep the saved token. When GitHub rejects the token, Home Assistant opens a reauthentication prompt.
 
@@ -116,7 +118,7 @@ Manual mode checks once when Home Assistant starts, so the Update entity has a v
 
 ## Using this with HACS
 
-The first install of each integration is yours: HACS, or a copy into `custom_components`. GitHub - Custom_Component then keeps that folder in step with the GitHub branch you named.
+Deploy new can place a GitHub repository into `custom_components` without HACS. HACS can also install it first. After either path, GitHub - Custom_Component keeps that folder in step with the branch you named.
 
 When HACS is also set to update that same integration, the two overwrite each other. After GitHub - Custom_Component owns the folder, ignore that repository in HACS or remove it from HACS. Leave the files in `custom_components`.
 
@@ -140,7 +142,8 @@ You change the repository's visibility on GitHub. The first check does not reins
 
 | Message | What to do |
 | --- | --- |
-| No custom integrations were found | Install one into `custom_components/<domain>` first. The folder needs a `manifest.json`. |
+| That integration is already in custom_components | Choose its folder from the list to update it. Deploy new does not overwrite an existing folder. |
+| The repository needs a manifest.json | Deploy new needs `domain`, `name`, `version`, and `__init__.py`, either at the repository root or under `custom_components/<domain>`. |
 | Repository not found | Confirm `owner/repo`. For a private repository, the token must be allowed to read it. GitHub answers as if the repository does not exist when the token cannot see it. |
 | GitHub rejected the token | Create a new fine-grained token with Contents: Read-only, then reauthenticate. |
 | Branch was not found | Check the branch name. The default is `main`. |

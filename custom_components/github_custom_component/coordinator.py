@@ -20,6 +20,8 @@ from .const import (
     CONF_BRANCH,
     CONF_CHECK_INTERVAL,
     CONF_FOLDER,
+    CONF_INSTALLED_SHA,
+    CONF_PENDING_RESTART,
     CONF_REPO,
     CONF_TOKEN,
     CONF_UPDATE_MODE,
@@ -177,6 +179,26 @@ class GitHubCustomComponentCoordinator(DataUpdateCoordinator[GitHubCustomCompone
         """Load the last installed commit from disk."""
 
         self._persisted = await self._store.async_load() or {}
+        seeded = self.entry.data.get(CONF_INSTALLED_SHA)
+        if seeded and not self._persisted.get("bootstrapped"):
+            self._persisted = persisted_state(
+                bootstrapped=True,
+                installed_sha=str(seeded),
+                paused=False,
+            )
+            await self._store.async_save(self._persisted)
+
+    def note_pending_restart(self) -> None:
+        """Show the deploy restart prompt after setup has cleared the old one."""
+
+        pending = self.entry.data.get(CONF_PENDING_RESTART)
+        if pending not in {"config_flow", "yaml"}:
+            return
+        translation_key = "deploy_restart" if pending == "config_flow" else "deploy_restart_yaml"
+        self._notify_restart(translation_key=translation_key)
+        data = dict(self.entry.data)
+        data.pop(CONF_PENDING_RESTART, None)
+        self.hass.config_entries.async_update_entry(self.entry, data=data)
 
     async def async_install(self, *, force: bool = False) -> None:
         """Download the checked commit and replace the custom component folder."""
@@ -469,18 +491,33 @@ class GitHubCustomComponentCoordinator(DataUpdateCoordinator[GitHubCustomCompone
             self.entry.data.get(CONF_TOKEN) or "",
         )
 
-    def _notify_restart(self, *, paused: bool = False) -> None:
+    def _notify_restart(
+        self, *, paused: bool = False, translation_key: str | None = None
+    ) -> None:
         issue_id = ISSUE_RESTART.format(entry_id=self.entry.entry_id)
+        key = translation_key or ("rollback_paused" if paused else "restart_required")
         ir.async_create_issue(
             self.hass,
             DOMAIN,
             issue_id,
             is_fixable=False,
             severity=ir.IssueSeverity.WARNING,
-            translation_key="rollback_paused" if paused else "restart_required",
+            translation_key=key,
             translation_placeholders={"name": self.folder},
         )
-        if paused:
+        if key == "deploy_restart":
+            title = "GitHub - Custom_Component installed a new integration"
+            message = (
+                f"GitHub - Custom_Component installed `{self.folder}`. "
+                "Restart Home Assistant, then add it from Settings, Devices and services."
+            )
+        elif key == "deploy_restart_yaml":
+            title = "GitHub - Custom_Component installed a new integration"
+            message = (
+                f"GitHub - Custom_Component installed `{self.folder}`. "
+                "Restart Home Assistant, then configure it in YAML."
+            )
+        elif paused:
             title = "GitHub - Custom_Component rolled back and paused updates"
             message = (
                 f"GitHub - Custom_Component installed the selected version of `{self.folder}` and paused updates. "

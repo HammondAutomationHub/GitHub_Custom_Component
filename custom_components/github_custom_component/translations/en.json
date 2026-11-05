@@ -2,8 +2,8 @@
   "config": {
     "step": {
       "user": {
-        "title": "Choose an integration to update",
-        "description": "Choose a custom integration that is already installed under custom_components. It can come from HACS or be copied in manually. GitHub - Custom_Component does not list its own folder.",
+        "title": "Choose an integration",
+        "description": "Choose a custom integration that is already installed, or Deploy new to install one from GitHub into custom_components. GitHub - Custom_Component does not list its own folder.",
         "data": {
           "folder": "Integration folder"
         }
@@ -30,6 +30,35 @@
           "check_interval": "How often to check"
         }
       },
+      "deploy_repo": {
+        "title": "Deploy a new integration",
+        "description": "Installs a custom integration from GitHub into custom_components. Use a repository URL or owner/repo. The folder name comes from the manifest domain. A token is required for private repositories.",
+        "data": {
+          "repo": "Repository",
+          "branch": "Branch",
+          "token": "GitHub token"
+        },
+        "data_description": {
+          "repo": "Example: https://github.com/owner/repo or owner/repo",
+          "branch": "Branch to install. The default is main.",
+          "token": "Fine-grained personal access token with Contents set to Read-only. Leave empty for a public repository."
+        }
+      },
+      "deploy_choose": {
+        "title": "Choose the integration to deploy",
+        "description": "`{repo}` contains more than one integration. Choose the one to install.",
+        "data": {
+          "folder": "Integration"
+        }
+      },
+      "deploy_schedule": {
+        "title": "Install and schedule",
+        "description": "Install `{name}` ({domain} {version}) from `{repo}` at commit `{sha}` into custom_components/{domain}.{dependencies} Manual mode reports later updates and waits. Automatic mode downloads them. Home Assistant needs a restart after this install. {next_step}",
+        "data": {
+          "update_mode": "When an update is found",
+          "check_interval": "How often to check"
+        }
+      },
       "reauth_confirm": {
         "title": "Update GitHub token",
         "description": "GitHub rejected the token used for `{repo}` ({folder}).",
@@ -48,6 +77,8 @@
       "rate_limited": "GitHub rate limit reached. Add a token or try again later.",
       "cannot_connect": "Could not reach GitHub.",
       "archive_invalid": "The repository archive could not be installed.",
+      "already_installed": "That integration is already in custom_components. Choose its folder to update it instead of deploying a new copy.",
+      "component_invalid": "The repository needs a manifest.json with domain, name, and version, plus an __init__.py. The domain must match the folder name.",
       "automatic_needs_interval": "Automatic updates need a scheduled check. Choose hourly, daily, weekly, or another interval.",
       "unknown": "Something went wrong. See the logs."
     },
@@ -140,6 +171,14 @@
     "rollback_paused": {
       "title": "Rolled back and updates are paused",
       "description": "GitHub - Custom_Component installed an older version of `{name}` and paused updates. This folder stays on that version until you turn off Updates paused or install the latest version. Restart Home Assistant to load the new code."
+    },
+    "deploy_restart": {
+      "title": "Restart required to load the new integration",
+      "description": "GitHub - Custom_Component installed `{name}`. Restart Home Assistant, then add it from Settings, Devices and services."
+    },
+    "deploy_restart_yaml": {
+      "title": "Restart required to load the new integration",
+      "description": "GitHub - Custom_Component installed `{name}`. Restart Home Assistant, then configure it in YAML."
     }
   },
   "services": {

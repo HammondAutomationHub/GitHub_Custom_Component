@@ -154,6 +154,30 @@ class GitHubClient:
             f"Could not find manifest.json for {folder} in the repository."
         )
 
+    async def list_contents(self, owner: str, repo: str, path: str, ref: str) -> list:
+        """Return one directory listing. A missing directory is an empty list."""
+
+        url = f"{self._api_base}/repos/{_seg(owner)}/{_seg(repo)}/contents"
+        encoded = "/".join(_seg(part) for part in path.split("/") if part)
+        if encoded:
+            url = f"{url}/{encoded}"
+        url = f"{url}?ref={_seg(ref)}"
+        return await self._get_list(url)
+
+    async def file_exists(self, owner: str, repo: str, path: str, ref: str) -> bool:
+        """Return whether ``path`` is a file at ``ref``."""
+
+        encoded = "/".join(_seg(part) for part in path.split("/") if part)
+        url = (
+            f"{self._api_base}/repos/{_seg(owner)}/{_seg(repo)}/contents/{encoded}"
+            f"?ref={_seg(ref)}"
+        )
+        try:
+            data = await self._get_json(url)
+        except _NotFound:
+            return False
+        return data.get("type") == "file"
+
     async def get_text_file(self, owner: str, repo: str, path: str, ref: str) -> str:
         """Return a small text file from the contents API."""
 

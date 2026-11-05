@@ -63,6 +63,18 @@ class ArchiveError(GitHubCustomComponentError):
     code = "archive_invalid"
 
 
+class AlreadyInstalled(GitHubCustomComponentError):
+    """The destination folder already exists, so a new deploy must not overwrite it."""
+
+    code = "already_installed"
+
+
+class ComponentInvalid(GitHubCustomComponentError):
+    """The repository does not contain a Home Assistant integration that can be loaded."""
+
+    code = "component_invalid"
+
+
 class InvalidSchedule(GitHubCustomComponentError):
     """Automatic mode requires a periodic check interval."""
 
